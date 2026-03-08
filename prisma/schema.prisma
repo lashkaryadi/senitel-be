@@ -1,0 +1,499 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── ENUMS ─────────────────────────────────────────────
+
+enum Role {
+  OWNER
+  ADMIN
+  MEMBER
+  AUDITOR
+  VIEWER
+}
+
+enum FrameworkKey {
+  SOC2
+  ISO27001
+  HIPAA
+  GDPR
+}
+
+enum ControlStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+  NEEDS_ATTENTION
+}
+
+enum EvidenceSource {
+  MANUAL
+  GITHUB
+  AWS
+  SLACK
+  GOOGLE_WORKSPACE
+  AUTOMATED
+}
+
+enum IntegrationProvider {
+  GITHUB
+  AWS
+  SLACK
+  GOOGLE_WORKSPACE
+}
+
+enum IntegrationStatus {
+  CONNECTED
+  PENDING
+  DISCONNECTED
+  ERROR
+}
+
+enum RequestStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+enum PolicyStatus {
+  DRAFT
+  IN_REVIEW
+  APPROVED
+  ARCHIVED
+}
+
+enum Severity {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum SubscriptionTier {
+  STARTER
+  GROWTH
+  SCALE
+}
+
+enum GapPriority {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum MonitoringCheckStatus {
+  PASS
+  FAIL
+  WARNING
+  SKIPPED
+}
+
+// ─── MODELS ────────────────────────────────────────────
+
+model Organization {
+  id          String   @id @default(uuid())
+  name        String
+  domain      String?  @unique
+  industry    String?
+  size        String?  // e.g., "1-10", "11-50", "51-200"
+  description String?
+
+  subscriptionTier SubscriptionTier @default(STARTER)
+  trialEndsAt      DateTime?
+
+  auditDate   DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users              User[]
+  frameworks         OrganizationFramework[]
+  controls           Control[]
+  evidence           Evidence[]
+  integrations       Integration[]
+  policies           Policy[]
+  activities         Activity[]
+  auditRequests      AuditRequest[]
+  messages           Message[]
+  gapAnalyses        GapAnalysis[]
+  monitoringChecks   MonitoringCheck[]
+  notifications      Notification[]
+
+  @@map("organizations")
+}
+
+model User {
+  id             String  @id @default(uuid())
+  email          String  @unique
+  passwordHash   String
+  firstName      String
+  lastName       String
+  avatarUrl      String?
+  role           Role    @default(MEMBER)
+  isActive       Boolean @default(true)
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  assignedControls  Control[]        @relation("ControlAssignee")
+  uploadedEvidence  Evidence[]
+  activities        Activity[]
+  sentMessages      Message[]        @relation("MessageSender")
+  auditRequests     AuditRequest[]   @relation("AuditRequestCreator")
+  respondedRequests AuditRequest[]   @relation("AuditRequestResponder")
+  policies          Policy[]
+  notifications     Notification[]
+
+  @@map("users")
+}
+
+model Framework {
+  id          String       @id @default(uuid())
+  key         FrameworkKey @unique
+  name        String       // "SOC 2 Type II"
+  description String?
+  version     String?
+
+  controlDomains ControlDomain[]
+  organizations  OrganizationFramework[]
+
+  createdAt DateTime @default(now())
+
+  @@map("frameworks")
+}
+
+model OrganizationFramework {
+  id             String @id @default(uuid())
+  organizationId String
+  frameworkId    String
+  isActive       Boolean @default(true)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  framework    Framework    @relation(fields: [frameworkId], references: [id])
+
+  createdAt DateTime @default(now())
+
+  @@unique([organizationId, frameworkId])
+  @@map("organization_frameworks")
+}
+
+model ControlDomain {
+  id          String @id @default(uuid())
+  name        String // "Access Control", "Data Protection"
+  description String?
+  sortOrder   Int    @default(0)
+
+  frameworkId String
+  framework   Framework @relation(fields: [frameworkId], references: [id])
+
+  controls Control[]
+
+  @@map("control_domains")
+}
+
+model Control {
+  id          String        @id @default(uuid())
+  code        String        // e.g., "CC6.1"
+  title       String
+  description String?
+  guidance    String?       // Implementation guidance
+  status      ControlStatus @default(NOT_STARTED)
+  sortOrder   Int           @default(0)
+
+  domainId       String
+  domain         ControlDomain @relation(fields: [domainId], references: [id])
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  assigneeId String?
+  assignee   User?   @relation("ControlAssignee", fields: [assigneeId], references: [id])
+
+  evidence      ControlEvidence[]
+  comments      ControlComment[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([code, organizationId])
+  @@map("controls")
+}
+
+model ControlComment {
+  id      String @id @default(uuid())
+  content String
+  author  String // user name or "System"
+
+  controlId String
+  control   Control @relation(fields: [controlId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@map("control_comments")
+}
+
+model Evidence {
+  id          String         @id @default(uuid())
+  title       String
+  description String?
+  fileName    String?
+  filePath    String?
+  fileSize    Int?
+  mimeType    String?
+  source      EvidenceSource @default(MANUAL)
+  metadata    Json?          // source-specific metadata
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  uploadedById String
+  uploadedBy   User @relation(fields: [uploadedById], references: [id])
+
+  controls  ControlEvidence[]
+  versions  EvidenceVersion[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("evidence")
+}
+
+model EvidenceVersion {
+  id         String @id @default(uuid())
+  version    Int    @default(1)
+  fileName   String?
+  filePath   String?
+  fileSize   Int?
+  changeNote String?
+
+  evidenceId String
+  evidence   Evidence @relation(fields: [evidenceId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@map("evidence_versions")
+}
+
+model ControlEvidence {
+  id         String @id @default(uuid())
+  controlId  String
+  evidenceId String
+
+  control  Control  @relation(fields: [controlId], references: [id], onDelete: Cascade)
+  evidence Evidence @relation(fields: [evidenceId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@unique([controlId, evidenceId])
+  @@map("control_evidence")
+}
+
+model Integration {
+  id             String              @id @default(uuid())
+  provider       IntegrationProvider
+  status         IntegrationStatus   @default(DISCONNECTED)
+  accessToken    String?             // encrypted in production
+  refreshToken   String?
+  expiresAt      DateTime?
+  config         Json?               // provider-specific configuration
+  lastSyncAt     DateTime?
+  lastSyncStatus String?
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([organizationId, provider])
+  @@map("integrations")
+}
+
+model Activity {
+  id          String @id @default(uuid())
+  type        String // "evidence_uploaded", "control_completed", "policy_generated", etc.
+  title       String
+  description String?
+  metadata    Json?
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  userId String?
+  user   User?   @relation(fields: [userId], references: [id])
+
+  createdAt DateTime @default(now())
+
+  @@index([organizationId, createdAt(sort: Desc)])
+  @@map("activities")
+}
+
+model AuditRequest {
+  id          String        @id @default(uuid())
+  title       String
+  description String?
+  status      RequestStatus @default(OPEN)
+  priority    Severity      @default(MEDIUM)
+  dueDate     DateTime?
+  response    String?
+  attachments Json?         // file references
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  createdById String
+  createdBy   User @relation("AuditRequestCreator", fields: [createdById], references: [id])
+
+  respondedById String?
+  respondedBy   User?  @relation("AuditRequestResponder", fields: [respondedById], references: [id])
+
+  resolvedAt DateTime?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@map("audit_requests")
+}
+
+model Message {
+  id      String @id @default(uuid())
+  content String
+  isRead  Boolean @default(false)
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  senderId String
+  sender   User @relation("MessageSender", fields: [senderId], references: [id])
+
+  channel  String @default("general") // "general", "auditor", etc.
+
+  createdAt DateTime @default(now())
+
+  @@index([organizationId, channel, createdAt(sort: Desc)])
+  @@map("messages")
+}
+
+model Policy {
+  id          String       @id @default(uuid())
+  title       String
+  content     String       @db.Text
+  framework   FrameworkKey
+  status      PolicyStatus @default(DRAFT)
+  version     Int          @default(1)
+  aiGenerated Boolean      @default(false)
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  createdById String
+  createdBy   User @relation(fields: [createdById], references: [id])
+
+  versions PolicyVersion[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("policies")
+}
+
+model PolicyVersion {
+  id        String @id @default(uuid())
+  version   Int
+  content   String @db.Text
+  changeNote String?
+
+  policyId String
+  policy   Policy @relation(fields: [policyId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@map("policy_versions")
+}
+
+model GapAnalysis {
+  id          String      @id @default(uuid())
+  framework   FrameworkKey
+  controlCode String
+  controlName String
+  gap         String      // description of the gap
+  impact      String?
+  effort      String?     // "Low", "Medium", "High"
+  priority    GapPriority @default(MEDIUM)
+  remediation String?     // recommended fix
+  estimatedCost String?
+  status      ControlStatus @default(NOT_STARTED)
+  deadline    DateTime?
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("gap_analyses")
+}
+
+model MonitoringCheck {
+  id          String                 @id @default(uuid())
+  name        String
+  description String?
+  category    String                 // "access_control", "encryption", etc.
+  status      MonitoringCheckStatus  @default(SKIPPED)
+  details     String?
+  lastRunAt   DateTime?
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("monitoring_checks")
+}
+
+model Notification {
+  id      String  @id @default(uuid())
+  title   String
+  message String
+  type    String  // "info", "warning", "success", "error"
+  isRead  Boolean @default(false)
+  link    String? // optional deep link
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  userId String
+  user   User @relation(fields: [userId], references: [id])
+
+  createdAt DateTime @default(now())
+
+  @@index([userId, isRead, createdAt(sort: Desc)])
+  @@map("notifications")
+}
+
+model AuditLog {
+  id        String @id @default(uuid())
+  action    String // "CREATE", "UPDATE", "DELETE", "LOGIN"
+  entity    String // "control", "evidence", "policy", etc.
+  entityId  String?
+  details   Json?
+  ipAddress String?
+  userAgent String?
+  userId    String?
+  organizationId String?
+
+  createdAt DateTime @default(now())
+
+  @@index([organizationId, createdAt(sort: Desc)])
+  @@map("audit_logs")
+}
